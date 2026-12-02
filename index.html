@@ -44,7 +44,7 @@
   .search { display:flex; }
   .search input { width:200px; border-top-right-radius:0; border-bottom-right-radius:0; }
   .search select { border-left:0; border-top-left-radius:0; border-bottom-left-radius:0; color:var(--muted); }
-  button.ghost { border-color:transparent; background:transparent; color:var(--muted); }
+  button.ghost { border-color:var(--danger); background:transparent; color:var(--danger); }
   .more { position:relative; }
   .more summary { list-style:none; cursor:pointer; border:1px solid var(--line); border-radius:6px; padding:4px 10px; user-select:none; }
   .more summary::-webkit-details-marker { display:none; }
@@ -416,6 +416,7 @@
     </div>
     <div id="kanban" hidden></div>
     <dialog id="taskDlg"><div id="taskDlgBody"></div></dialog>
+    <datalist id="personList"></datalist>
   </div>
   </div><!-- /tabTasks -->
 
@@ -882,6 +883,7 @@
     all:       { label: '全テキスト', type: 'text' },
     created:   { label: '起票日', type: 'date' },
     creator:   { label: '起票者', type: 'text' },
+    assignee:  { label: '担当者', type: 'text' },
     name:      { label: 'タスク名', type: 'text' },
     start:     { label: '着手日', type: 'date' },
     due:       { label: '期日', type: 'date' },
@@ -905,7 +907,7 @@
   };
   const textOf = (t, f) => {
     const links = (t.links || []).map(l => `${l.title} ${l.url}`).join(' ');
-    return f === 'name' ? (t.name || '') : f === 'note' ? (t.note || '') : f === 'creator' ? (t.creator || '') : f === 'updatedBy' ? (t.updatedBy || '') : f === 'link' ? links : `${t.name || ''} ${t.creator || ''} ${t.updatedBy || ''} ${t.note || ''} ${links}`;
+    return f === 'name' ? (t.name || '') : f === 'note' ? (t.note || '') : f === 'creator' ? (t.creator || '') : f === 'assignee' ? (t.assignee || '') : f === 'updatedBy' ? (t.updatedBy || '') : f === 'link' ? links : `${t.name || ''} ${t.creator || ''} ${t.assignee || ''} ${t.updatedBy || ''} ${t.note || ''} ${links}`;
   };
   const needsValue = c => c.op !== 'empty' && c.op !== 'set' && !(FIELD_DEFS[c.field] && FIELD_DEFS[c.field].type === 'bool');
   const condReady = c => !!FIELD_DEFS[c.field] && (!needsValue(c) || String(c.value ?? '') !== '');
@@ -1069,6 +1071,7 @@
   const linkEdit = t => `<td><div class="linkedit">${((t.links || []).length ? t.links : [undefined]).map(linkRow).join('')}<button type="button" class="ladd" data-a="ladd">＋ リンク追加</button></div></td>`;
   const pinCell = t => `<td class="pin"><button type="button" class="star${t.pinned ? ' on' : ''}" data-a="pin" title="${t.pinned ? 'ピン留めを外す' : 'ピン留めする(先頭に固定)'}">${ic('pin')}</button></td>`;
   const effortCell = t => `<td><input type="number" class="effort" data-f="effort" min="0" step="0.5" value="${esc(t.effort ?? '')}" placeholder="h"></td>`;
+  const assigneeCell = t => `<td><input type="text" class="assignee" data-f="assignee" list="personList" value="${esc(t.assignee || '')}" placeholder="担当者"></td>`;
   const dateEdit = (id, v) => `<td><input type="date" id="${id}" value="${esc(v)}"></td>`;
   const COLS = {
     pin:       { label: ic('pin'), sort: 'pinned', w: 44, view: pinCell, edit: pinCell },
@@ -1077,6 +1080,7 @@
     creator:   { label: '起票者', sort: 'creator', w: 100,
                  view: t => `<td>${esc(t.creator || '')}</td>`,
                  edit: t => `<td><input type="text" id="e_creator" value="${esc(t.creator || '')}" placeholder="起票者"></td>` },
+    assignee:  { label: '担当者', sort: 'assignee', w: 100, view: assigneeCell, edit: assigneeCell },
     name:      { label: 'タスク名', sort: 'name', w: 200,
                  view: t => `<td class="name">${isNew(t) ? '<span class="newbadge" title="本日追加(未更新)">NEW</span>' : ''}${esc(t.name) || '<span style="color:var(--muted)">(無題)</span>'}</td>`,
                  edit: t => `<td class="name"><input type="text" id="e_name" value="${esc(t.name)}" placeholder="タスク名"></td>` },
@@ -1097,6 +1101,9 @@
                  edit: linkEdit },
     note:      { label: '備考', w: 360, view: noteCell, edit: noteCell }, // 幅は画面の余りを吸収 (最低160px)
     updater:   { label: '最終更新者', sort: 'updatedBy', w: 100, view: t => `<td>${esc(t.updatedBy || '')}</td>`, edit: t => `<td>${esc(t.updatedBy || '')}</td>` },
+    updatedAt: { label: '最終更新日', sort: 'updatedAt', w: 140,
+                 view: t => `<td>${t.updatedAt ? esc(fmtTs(t.updatedAt)) : ''}</td>`,
+                 edit: t => `<td>${t.updatedAt ? esc(fmtTs(t.updatedAt)) : ''}</td>` },
     act:       { label: '', w: 130, // 常に右端に固定
                  view: () => '<td class="act"><button data-a="edit">編集</button> <button class="danger" data-a="del">削除</button></td>',
                  edit: () => '<td class="act"><button class="primary" data-a="ok">保存</button> <button data-a="cancel">取消</button></td>' },
@@ -1245,9 +1252,14 @@
 
   const PAGE_SIZE = 200;
   let limit = PAGE_SIZE, lastSig = '';
+  function renderPersonList() {
+    const names = [...new Set(tasks.flatMap(t => [t.creator, t.updatedBy, t.assignee]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja'));
+    $('personList').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+  }
   function render() {
     pendingRender = false;
     closeLinkMenu();
+    renderPersonList();
     renderHead();
     applyWidths();
     const list = visibleTasks();
@@ -1497,8 +1509,8 @@
     const other = lockedByOther(t.id);
     if (other && !confirm(`${other.by} さんが、このタスクの編集を始めています。\nこのまま保存すると、相手の変更を上書きする可能性があります。保存しますか？`)) return false;
     pushUndo(t.id === newId ? '追加' : '編集');
-    const oldVals = { name: t.name, creator: t.creator || '', created: t.created, start: t.start, due: t.due, priority: t.priority, links: canon(t.links || []) };
-    Object.assign(t, { name, creator: val('e_creator', t.creator || '').trim(), created: val('e_created', t.created), start, due, priority: val('e_priority', t.priority), links });
+    const oldVals = { name: t.name, creator: t.creator || '', assignee: t.assignee || '', created: t.created, start: t.start, due: t.due, priority: t.priority, links: canon(t.links || []) };
+    Object.assign(t, { name, creator: val('e_creator', t.creator || '').trim(), assignee: val('e_assignee', t.assignee || '').trim(), created: val('e_created', t.created), start, due, priority: val('e_priority', t.priority), links });
     delete t.link;
     const more = extra ? extra(t) : [];
     if (t.id !== newId) { t.updatedAt = Date.now(); t.updatedBy = ensureUserName(); }   // 新規の登録は「更新」に数えない
@@ -1552,7 +1564,7 @@
     const ls = validLinks(t).length;
     return `<div class="kcard${t.pinned ? ' pinned' : ''}${live && r < 0 ? ' overdue' : live && r === 0 ? ' today' : ''}${lk ? ' locked' : ''}${done ? ' done' : ''}" data-id="${esc(t.id)}" style="--pc:${PRIO_COLOR[t.priority] || '#64748b'}">
       <div class="ktop">${lk ? '' : '<span class="dh" title="ドラッグして、別の列へ移動">' + ic('grip') + '</span>'}${isNew(t) ? '<span class="newbadge">NEW</span>' : ''}<div class="kname">${esc(t.name) || '<span class="hint">(無題)</span>'}</div><button type="button" class="kbtn kpin${t.pinned ? ' on' : ''}" data-k="pin" title="ピン留め">${ic('pin')}</button><button type="button" class="kbtn" data-k="edit" title="編集">${ic('edit')}</button></div>
-      <div class="kmeta"><span class="badge p-${esc(t.priority)}">${esc(t.priority)}</span>${due}${t.effort !== '' && t.effort != null ? `<span>${ic('clock')} ${esc(t.effort)}h</span>` : ''}${ls ? `<button type="button" class="kbtn linkbtn" data-k="links" title="リンク">${ic('link')}<span>${ls}</span></button>` : ''}${t.creator ? `<span title="起票者">${ic('user')} ${esc(t.creator)}</span>` : ''}</div>
+      <div class="kmeta"><span class="badge p-${esc(t.priority)}">${esc(t.priority)}</span>${due}${t.effort !== '' && t.effort != null ? `<span>${ic('clock')} ${esc(t.effort)}h</span>` : ''}${ls ? `<button type="button" class="kbtn linkbtn" data-k="links" title="リンク">${ic('link')}<span>${ls}</span></button>` : ''}${t.assignee ? `<span title="担当者">${ic('user')} ${esc(t.assignee)}</span>` : t.creator ? `<span title="起票者">${ic('user')} ${esc(t.creator)}</span>` : ''}</div>
       ${t.note ? `<div class="knotewrap"><div class="knote">${esc(t.note)}</div><button type="button" class="kbtn" data-k="copynote" title="備考をすべてコピー">${ic('copy')}</button></div>` : ''}
       ${lk ? `<div class="klock">${ic('lock')} ${esc(lk.by)}さんが編集中</div>` : ''}
     </div>`;
@@ -1588,6 +1600,7 @@
       <div class="tgrid">
         <label class="wide">タスク名<input type="text" id="e_name" value="${esc(t.name)}" placeholder="タスク名"></label>
         <label>起票者<input type="text" id="e_creator" value="${esc(t.creator || '')}"></label>
+        <label>担当者<input type="text" id="e_assignee" list="personList" value="${esc(t.assignee || '')}"></label>
         <label>起票日<input type="date" id="e_created" value="${esc(t.created)}"></label>
         <label>着手日<div class="inl"><input type="date" id="e_start" value="${esc(t.start)}"><button type="button" id="tdStart" title="着手日を本日にし、ステータスを「進行中」にします"${t.start ? ' hidden' : ''}>着手開始</button></div></label>
         <label>期日<input type="date" id="e_due" value="${esc(t.due)}"></label>
@@ -1763,13 +1776,14 @@
       const f = e.target.dataset.f; if (!f) return;
       const t = tasks.find(x => x.id === e.target.closest('tr').dataset.id); if (!t) return;
       if (lockedByOther(t.id)) { render(); return; }   // 他の人が編集中のタスクは変更できない
-      pushUndo({ status: 'ステータス変更', effort: '工数の変更' }[f] || '備考の変更');
+      pushUndo({ status: 'ステータス変更', effort: '工数の変更', assignee: '担当者の変更' }[f] || '備考の変更');
       if (f === 'status') setStatus(t, e.target.value);
       else if (f === 'effort') { t.effort = e.target.value === '' ? '' : Math.max(0, Number(e.target.value)); liveEffort.delete(t.id); updateCount(); }
       else t[f] = e.target.value;
       t.updatedAt = Date.now(); t.updatedBy = ensureUserName(); touchFields(t, f);
       e.target.closest('tr').querySelector('.newbadge')?.remove();
       const ui = visCols().indexOf('updater'); if (ui >= 0) e.target.closest('tr').children[ui].textContent = t.updatedBy;   // 最終更新者もその場で更新
+      const ai = visCols().indexOf('updatedAt'); if (ai >= 0) e.target.closest('tr').children[ai].textContent = fmtTs(t.updatedAt);   // 最終更新日もその場で更新
       save();
       if (f === 'status' && editingId !== t.id) render(); // フィルタ・残日数・完了表示に反映
     });
